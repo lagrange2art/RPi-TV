@@ -55,6 +55,7 @@ class LedStrip:
             import digitalio
 
         except ImportError as error:
+            logger.error("NeoPixel hardware dependencies are required to use the LED strip on Raspberry Pi")
             raise RuntimeError(
                 "NeoPixel hardware dependencies are required to use the LED strip on Raspberry Pi"
             ) from error
@@ -63,13 +64,29 @@ class LedStrip:
         digitalio.DigitalInOut = lambda pin: pin
         inner_pin = SimpleNamespace(id=10)
         pin_10 = SimpleNamespace(id=10, _pin=inner_pin, deinit=lambda: None)
-        return neopixel.NeoPixel(
-            pin_10,
-            count,
-            brightness=brightness,
-            auto_write=False,
-        )
 
+        # check config of pi
+        boot_config = Path("/boot/firmware/config.txt")
+        boot_config = Path("/boot/config.txt") if not boot_config.exists() else boot_config
+        if not boot_config.exists():
+            raise RuntimeError("Boot configuration file not found")
+        
+        spi_enabled = "\ndtparam=spi=on\n" in boot_config.read_text()
+        if not spi_enabled:
+            raise RuntimeError("SPI is not enabled in /boot/config.txt. Please enable it to use the NeoPixel LED strip.")
+        uart_enabled = "\nenable_uart=1\n" in boot_config.read_text()
+        if not uart_enabled:
+            raise RuntimeError("UART is not enabled in /boot/config.txt. Please enable it to use the NeoPixel LED strip.")
+        try:
+            return neopixel.NeoPixel(
+                pin_10,
+                count,
+                brightness=brightness,
+                auto_write=False,
+            )
+        except:
+            logger.error("Failed to initialize NeoPixel on pin 10")
+            raise RuntimeError("Failed to initialize NeoPixel on pin 10.")
     
     @property
     def brightness(self):
