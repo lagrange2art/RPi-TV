@@ -117,23 +117,24 @@ class Animation:
     def _simulate_fire(self, cooling=120, sparking=120, speed=0.05, **kwargs):
         logger.info(f"Fire animation with cooling: {cooling}, sparking: {sparking}, speed: {speed}")
         import random
+        cmap = get_cmap("gist_heat")
+        norm = Normalize(vmin=0, vmax=300)
+        scalarMap = cm.ScalarMappable(norm=norm, cmap=cmap)
+      
         # Array, um die Temperatur jeder einzelnen LED zu speichern (0 = aus, 255 = maximale Hitze)
-        heat_raw = [0] * (self.pixels.length // 2)
-
+        length = self.pixels.length
+        heat_raw = np.zeros((length + 1) // 2, dtype=np.int16)
+        
+        rng = np.random.default_rng()
         try:
             while not self._stop_event.is_set():
+                # Step 1: cool every cell
+                cooldown_max = int((cooling * 10) / heat_raw.size + 2)
+                cooldown = rng.integers(0, cooldown_max + 1, size=heat_raw.shape)
+                heat_raw[:] = np.maximum(heat_raw - cooldown, 0)
 
-                # Step 1: Alle LEDs ein Stück abkühlen
-                for i in range(len(heat_raw)):
-                    cooldown = random.randint(0, int(((cooling * 10) / len(heat_raw)) + 2))
-                    if cooldown > heat_raw[i]:
-                        heat_raw[i] = 0
-                    else:
-                        heat_raw[i] = heat_raw[i] - cooldown
-
-                # Step 2: Hitze steigt nach oben und driftet weg
-                for k in range(len(heat_raw) - 1, 1, -1):
-                    heat_raw[k] = (heat_raw[k - 1] + heat_raw[k - 2] + heat_raw[k - 2]) // 3
+                # propagate heat
+                heat_raw[2:] = (heat_raw[1:-1] + 2 * heat_raw[:-2]) // 3
 
                 # Step 3: Zufällig neue Funken an der Basis zünden
                 if random.randint(0, 255) < sparking:
@@ -143,23 +144,16 @@ class Animation:
                     if heat_raw[y] > 255:
                         heat_raw[y] = 255
 
-                heat = heat_raw[::-1] + heat_raw  # Spiegeln, um die volle Länge zu erhalten
-                # Step 4: Hitze-Werte in RGB-Feuerfarben umrechnen
-                for j in range(len(heat)):
-                    # Farbskala: Hitze (0-255) -> Schwarz -> Rot -> Orange -> Gelb -> Weiß
-                    t150 = int((heat[j] / 255.0) * 150)
-                    heat_ramp = heat[j] & 0x3F  # 0 bis 63
-                    heat_ramp <<= 2             # 0 bis 252
+                if length % 2 == 0:
+                    heat = np.concatenate((heat_raw[::-1], heat_raw))
+                else:
+                    heat = np.concatenate((heat_raw[::-1], heat_raw[1:]))
 
-                    if t150 > 100:
-                        # Sehr heiß: Gelb/Weiß
-                        self.pixels[j] = (255, 255, heat_ramp)
-                    elif t150 > 50:
-                        # Mittlere Hitze: Orange
-                        self.pixels[j] = (255, heat_ramp, 0)
-                    else:
-                        # Kühlere Hitze: Rot/Dunkelrot
-                        self.pixels[j] = (heat_ramp, 0, 0)
+                self.pixels[:] = (
+                    (
+                        scalarMap.to_rgba(heat)*255
+                    )[:,:3]
+                ).astype(int)    
 
                 self.pixels.show()
                 if self._stop_event.wait(speed):
